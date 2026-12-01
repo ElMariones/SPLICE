@@ -71,6 +71,36 @@ const PATHS = {
       <line x1="5" y1="5" x2="15" y2="15" />
       <line x1="15" y1="5" x2="5" y2="15" />
     </g>
+  ),
+  split: (
+    <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="5.5" cy="5.5" r="2.3" />
+      <circle cx="5.5" cy="14.5" r="2.3" />
+      <path d="M7.4 6.9 16.5 15M7.4 13.1 16.5 5" />
+    </g>
+  ),
+  merge: (
+    <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 5.5h3.5L10 10l-3.5 4.5H3M10 10h7M14 7l3 3-3 3" />
+    </g>
+  ),
+  grid: (
+    <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+      <rect x="2.5" y="6" width="4.2" height="8" rx="1" />
+      <rect x="7.9" y="6" width="4.2" height="8" rx="1" />
+      <rect x="13.3" y="6" width="4.2" height="8" rx="1" />
+    </g>
+  ),
+  chapters: (
+    <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+      <path d="M3 5h1.5M3 10h1.5M3 15h1.5M7.5 5H17M7.5 10H15M7.5 15h8" />
+    </g>
+  ),
+  paste: (
+    <g fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round">
+      <rect x="4" y="4" width="12" height="13.5" rx="2" />
+      <path d="M7.5 4V3h5v1M7.5 9h5M7.5 12.5h3.5" />
+    </g>
   )
 }
 

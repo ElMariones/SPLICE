@@ -12,6 +12,34 @@ const ENGINE_LABEL = {
   error: 'Encoder will retry on run'
 }
 
+const MODES = [
+  {
+    id: 'fast',
+    name: 'Fast',
+    tag: 'stream copy',
+    desc: 'Copies the stream: seconds per clip, but cuts land on the nearest keyframe.'
+  },
+  {
+    id: 'precise',
+    name: 'Precise',
+    tag: 're-encode',
+    desc: 'Re-encodes to hit the exact frame. Much slower, and quality drops slightly.'
+  }
+]
+
+// Time left, from how fast the run has gone so far. Held back until there is
+// enough of a sample to mean something; early estimates swing wildly.
+function eta(job) {
+  if (!job.startedAt || job.overall < 0.03) return 'Estimating time left…'
+  const elapsed = (performance.now() - job.startedAt) / 1000
+  if (elapsed < 1.5) return 'Estimating time left…'
+  const left = (elapsed / job.overall) * (1 - job.overall)
+  if (left < 5) return 'Almost done'
+  const m = Math.floor(left / 60)
+  const s = Math.round(left % 60)
+  return `About ${m ? `${m} min ${String(s).padStart(2, '0')} s` : `${s} s`} left`
+}
+
 function RunPanel({
   readyCount,
   mode,
@@ -58,42 +86,87 @@ function RunPanel({
         </span>
       </div>
 
-      <div className="run__modes" role="radiogroup" aria-label="Cut mode">
-        <button
-          type="button"
-          role="radio"
-          aria-checked={mode === 'fast'}
-          className={`mode ${mode === 'fast' ? 'is-on' : ''}`}
-          onClick={() => onMode('fast')}
-          disabled={job.running}
-        >
-          <span className="mode__name">Fast</span>
-          <span className="mode__desc">Copies the stream. Seconds per clip, but cuts land on the nearest keyframe.</span>
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={mode === 'precise'}
-          className={`mode ${mode === 'precise' ? 'is-on' : ''}`}
-          onClick={() => onMode('precise')}
-          disabled={job.running}
-        >
-          <span className="mode__name">Precise</span>
-          <span className="mode__desc">Re-encodes to hit the exact frame. Much slower, and quality drops slightly.</span>
-        </button>
-      </div>
-
-      <label className="field field--inline">
-        <span className="field__label">Container</span>
-        <select className="field__input" value={ext} onChange={e => onExt(e.target.value)} disabled={job.running}>
-          {extChoices.map(c => (
-            <option key={c} value={c}>
-              .{c}
-            </option>
+      <div className="run__opts">
+        <div className="run__modes" role="radiogroup" aria-label="Cut mode">
+          {MODES.map(m => (
+            <button
+              key={m.id}
+              type="button"
+              role="radio"
+              aria-checked={mode === m.id}
+              className={`mode ${mode === m.id ? 'is-on' : ''}`}
+              onClick={() => onMode(m.id)}
+              disabled={job.running}
+              title={m.desc}
+            >
+              <span className="mode__name">{m.name}</span>
+              <span className="mode__tag">{m.tag}</span>
+            </button>
           ))}
-        </select>
-      </label>
+        </div>
 
+        <label className="run__ext" title="Container">
+          <span className="sr-only">Container</span>
+          <select className="field__input" value={ext} onChange={e => onExt(e.target.value)} disabled={job.running}>
+            {extChoices.map(c => (
+              <option key={c} value={c}>
+                .{c}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p className="mode__desc">{MODES.find(m => m.id === mode)?.desc}</p>
+
+      {armed ? (
+        <ElectricBorder color={ARM[theme]} speed={1.15} chaos={0.14} thickness={2} borderRadius={14} className="run__arm">
+          {runButton}
+        </ElectricBorder>
+      ) : (
+        <div className="run__arm run__arm--idle">{runButton}</div>
+      )}
+
+      {job.running && (
+        <div className="progress" aria-live="polite">
+          <div className="progress__head">
+            <span className="progress__stage">{job.stage}</span>
+            <span className="progress__pct">{Math.round(job.overall * 100)}%</span>
+          </div>
+          <div className="progress__bar">
+            <div className="progress__fill" style={{ width: `${job.overall * 100}%` }} />
+          </div>
+          <div className="progress__meta">
+            {job.clipNo > 0 && (
+              <span>
+                Clip {job.clipNo} of {job.clipTotal}
+              </span>
+            )}
+            <span className="progress__eta">{eta(job)}</span>
+          </div>
+          <button type="button" className="btn btn--quiet" onClick={onCancel}>
+            Stop — keep finished clips
+          </button>
+        </div>
+      )}
+
+      {!job.running && job.stage === 'Stopped' && <p className="notice">Stopped. Any clips finished before that are kept below.</p>}
+      {job.error && <p className="notice notice--error">{job.error}</p>}
+      {!ready && !job.running && (
+        <p className="notice">
+          Mark a clip with <kbd>I</kbd> and <kbd>O</kbd>, press <kbd>S</kbd> to split, or use <b>Split evenly</b> in the clip
+          list.
+        </p>
+      )}
+
+      {job.log.length > 0 && (
+        <details className="log">
+          <summary>ffmpeg output</summary>
+          <pre>{job.log.slice(-80).join('\n')}</pre>
+        </details>
+      )}
+
+      <details className="run__adv">
+        <summary>Command &amp; terminal export</summary>
       {command && (
         <div className="run__cmd">
           <div className="run__cmd-top">
@@ -116,40 +189,6 @@ function RunPanel({
         </div>
       )}
 
-      {armed ? (
-        <ElectricBorder color={ARM[theme]} speed={1.15} chaos={0.14} thickness={2} borderRadius={14} className="run__arm">
-          {runButton}
-        </ElectricBorder>
-      ) : (
-        <div className="run__arm run__arm--idle">{runButton}</div>
-      )}
-
-      {job.running && (
-        <div className="progress" aria-live="polite">
-          <div className="progress__head">
-            <span>{job.stage}</span>
-            <span className="progress__pct">{Math.round(job.overall * 100)}%</span>
-          </div>
-          <div className="progress__bar">
-            <div className="progress__fill" style={{ width: `${job.overall * 100}%` }} />
-          </div>
-          <button type="button" className="btn btn--quiet" onClick={onCancel}>
-            Stop — keep finished clips
-          </button>
-        </div>
-      )}
-
-      {!job.running && job.stage === 'Stopped' && <p className="notice">Stopped. Any clips finished before that are kept below.</p>}
-      {job.error && <p className="notice notice--error">{job.error}</p>}
-      {!ready && !job.running && <p className="notice">Mark at least one clip with an end after its start.</p>}
-
-      {job.log.length > 0 && (
-        <details className="log">
-          <summary>ffmpeg output</summary>
-          <pre>{job.log.slice(-80).join('\n')}</pre>
-        </details>
-      )}
-
       <div className="run__exchange">
         <p className="run__exchange-title">Prefer your terminal?</p>
         <div className="run__exchange-row">
@@ -161,6 +200,7 @@ function RunPanel({
           Same commands, run by a native ffmpeg. Handy for very large files or long precise encodes.
         </p>
       </div>
+      </details>
     </section>
   )
 }

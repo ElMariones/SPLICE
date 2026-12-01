@@ -26,6 +26,11 @@ so the whole app is static files — it works on GitHub Pages with no server.
   playhead and to other clips (hold <kbd>Alt</kbd> to drag freely). Hovering
   shows a frame preview. Zoom with <kbd>Ctrl</kbd>+scroll, <kbd>+</kbd>/<kbd>−</kbd>,
   or the buttons; a minimap shows where you are.
+- **Chop long files fast.** <kbd>S</kbd> splits the clip under the playhead,
+  <kbd>G</kbd> merges it back. *Split evenly* tiles the whole video every N
+  seconds or into N parts in one undoable step. Paste a YouTube chapter list
+  (`0:00 Intro`) to get one clip per chapter, and copy your clips back out as
+  chapters. <kbd>Shift</kbd>+<kbd>P</kbd> loops a clip while you trim it.
 - **Type times instead, if you prefer.** The fields take `1:34`, `01:02:33`,
   bare seconds (`94`), and fractions (`7:13.5`). <kbd>↑</kbd>/<kbd>↓</kbd> nudge
   by a second (<kbd>Shift</kbd> 10 s, <kbd>Alt</kbd> 0.1 s).
@@ -58,7 +63,11 @@ Press <kbd>?</kbd> in the app for the full list.
 | <kbd>Shift</kbd>+<kbd>I</kbd> / <kbd>O</kbd> | Trim the selected clip to the playhead |
 | <kbd>[</kbd> / <kbd>]</kbd> | Jump to the selected clip's in / out |
 | <kbd>N</kbd> | New clip at the playhead |
-| <kbd>P</kbd> | Preview the selected clip |
+| <kbd>S</kbd> | Split the clip under the playhead (empty list: split the video) |
+| <kbd>G</kbd> | Merge the selected clip with the next one |
+| <kbd>P</kbd> / <kbd>Shift</kbd>+<kbd>P</kbd> | Preview / loop the selected clip |
+| <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | Jump to the previous / next cut point |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd> | Select the previous / next clip |
 | <kbd>Del</kbd> / <kbd>Esc</kbd> | Remove / deselect the selected clip |
 | <kbd>,</kbd> / <kbd>.</kbd> | Step one frame |
 | <kbd>←</kbd> / <kbd>→</kbd> | ±1 second (hold <kbd>Shift</kbd> for ±10) |

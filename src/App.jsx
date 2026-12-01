@@ -32,12 +32,19 @@ import {
   overlapping,
   byStart,
   toCutList,
-  fromCutList
+  fromCutList,
+  toChapters,
+  splitTarget,
+  splitClip,
+  nextInTime,
+  boundaries,
+  evenClips,
+  fitToDuration
 } from './lib/clips.js'
 
 const COMMON_FPS = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60]
 const CONTAINERS = ['mp4', 'mkv', 'webm', 'mov']
-const EMPTY_JOB = { running: false, overall: 0, stage: '', error: '', log: [] }
+const EMPTY_JOB = { running: false, overall: 0, stage: '', error: '', log: [], startedAt: 0, clipNo: 0, clipTotal: 0 }
 const TITLE = 'Splice — browser video splitter'
 
 const no = i => String(i + 1).padStart(2, '0')
@@ -46,6 +53,7 @@ export default function App() {
   const [file, setFile] = useState(null)
   const [videoUrl, setVideoUrl] = useState('')
   const [duration, setDuration] = useState(0)
+  const [mediaError, setMediaError] = useState('')
   const [currentTime, setCurrentTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [rate, setRate] = useState(1)
@@ -73,6 +81,11 @@ export default function App() {
 
   const videoRef = useRef(null)
   const previewEndRef = useRef(null)
+  const loopRef = useRef(null)
+  // Set while a rail drag trims the looping clip, so the seek that follows the
+  // edge is not mistaken for scrubbing away from the loop.
+  const trimmingLoopRef = useRef(false)
+  const [looping, setLooping] = useState(false)
   const cancelRef = useRef(false)
   const objectUrlRef = useRef('')
   const volumeRef = useRef(1)
@@ -119,6 +132,9 @@ export default function App() {
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
     objectUrlRef.current = URL.createObjectURL(nextFile)
     previewEndRef.current = null
+    loopRef.current = null
+    setLooping(false)
+    setMediaError('')
     setFile(nextFile)
     setVideoUrl(objectUrlRef.current)
     setDuration(0)
@@ -162,6 +178,20 @@ export default function App() {
     if (storeKey) saveSession(storeKey, { clips, baseName, mode, ext })
   }, [storeKey, clips, baseName, mode, ext])
 
+  // A restored session can belong to a different file that happens to share
+  // the name and size, or the list may have been typed past the end. Once the
+  // real length is known, clamp what runs over and drop what starts after it.
+  useEffect(() => {
+    if (!(duration > 0)) return
+    const { clips: fitted, changed } = fitToDuration(clipsRef.current, duration)
+    if (!changed) return
+    setClips(fitted)
+    say(`${changed} clip${changed === 1 ? '' : 's'} ran past the end of this video and ${changed === 1 ? 'was' : 'were'} trimmed`, {
+      label: 'Undo',
+      run: undo
+    })
+  }, [duration, clipsRef, setClips, say, undo])
+
   // A selection that no longer exists (undo, delete) should not linger.
   useEffect(() => {
     if (activeId && !clips.some(c => c.id === activeId)) setActiveId(null)
@@ -196,13 +226,26 @@ export default function App() {
   const syncTime = useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    if (previewEndRef.current != null && v.currentTime >= previewEndRef.current) {
-      v.pause()
-      v.currentTime = previewEndRef.current
-      previewEndRef.current = null
+    if (previewEndRef.current != null) {
+      // A looping clip is read live, so trimming it while it plays moves the loop.
+      const looped = loopRef.current && clipsRef.current.find(c => c.id === loopRef.current)
+      const end = looped && isReady(looped) ? looped.end : previewEndRef.current
+      if (v.currentTime >= end) {
+        if (looped && isReady(looped)) {
+          v.currentTime = looped.start
+        } else {
+          v.pause()
+          v.currentTime = end
+          previewEndRef.current = null
+          if (loopRef.current) {
+            loopRef.current = null
+            setLooping(false)
+          }
+        }
+      }
     }
     setCurrentTime(v.currentTime)
-  }, [])
+  }, [clipsRef])
 
   useEffect(() => {
     if (!playing) return
@@ -292,33 +335,65 @@ export default function App() {
   const togglePlay = useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    previewEndRef.current = null
+    // Pausing a loop and playing again resumes the loop; a one-shot preview
+    // becomes ordinary playback.
+    if (!loopRef.current) previewEndRef.current = null
     if (v.paused) v.play().catch(() => {})
     else v.pause()
   }, [])
 
   const pause = useCallback(() => videoRef.current?.pause(), [])
 
+  const stopLoop = useCallback(() => {
+    if (!loopRef.current) return
+    loopRef.current = null
+    previewEndRef.current = null
+    setLooping(false)
+  }, [])
+
   const seek = useCallback(
     t => {
       const v = videoRef.current
       if (!v || !Number.isFinite(t)) return
-      const clamped = Math.min(duration || v.duration || 0, Math.max(0, t))
+      const limit = Number.isFinite(duration) && duration > 0 ? duration : Number.isFinite(v.duration) ? v.duration : 0
+      const clamped = Math.min(limit, Math.max(0, t))
+      // Scrubbing out of a looping clip means you have moved on: end the loop
+      // rather than yanking the playhead back.
+      const looped = loopRef.current && clipsRef.current.find(c => c.id === loopRef.current)
+      const trimming = trimmingLoopRef.current
+      trimmingLoopRef.current = false
+      if (looped && !trimming && (clamped < looped.start - 0.01 || clamped > looped.end + 0.01)) stopLoop()
       v.currentTime = clamped
       setCurrentTime(clamped)
     },
-    [duration]
+    [duration, clipsRef, stopLoop]
   )
 
   const nudge = useCallback(delta => seek(head() + delta), [seek, head])
 
-  const preview = useCallback(clip => {
-    const v = videoRef.current
-    if (!v || !isReady(clip)) return
-    v.currentTime = clip.start
-    previewEndRef.current = clip.end
-    v.play().catch(() => {})
-  }, [])
+  const preview = useCallback(
+    clip => {
+      const v = videoRef.current
+      if (!v || !isReady(clip)) return
+      if (loopRef.current && loopRef.current !== clip.id) stopLoop()
+      v.currentTime = clip.start
+      previewEndRef.current = clip.end
+      v.play().catch(() => {})
+    },
+    [stopLoop]
+  )
+
+  // Shift+P: play the selected clip over and over while you trim it.
+  const toggleLoop = useCallback(
+    clip => {
+      if (loopRef.current) return stopLoop()
+      if (!clip || !isReady(clip)) return say('Select a finished clip to loop it')
+      loopRef.current = clip.id
+      setLooping(true)
+      preview(clip)
+    },
+    [stopLoop, preview, say]
+  )
 
   /* ---------- clip editing ---------- */
 
@@ -402,6 +477,7 @@ export default function App() {
       if (edge === 'start' && clip.end != null) value = Math.min(t, clip.end - gap)
       if (edge === 'end' && clip.start != null) value = Math.max(t, clip.start + gap)
       value = Math.max(0, Math.min(duration || value, value))
+      if (id === loopRef.current) trimmingLoopRef.current = true
       patchClip(id, { [edge]: value }, key)
       return value
     },
@@ -429,6 +505,89 @@ export default function App() {
 
   const sortClips = useCallback(() => setClips(prev => [...prev].sort(byStart)), [setClips])
 
+  // S: cut the clip under the playhead in two. With no clip there, it tiles
+  // like a bare O does — and on an empty list it splits the whole video, so
+  // pressing S at each boundary chops a long file into back-to-back clips.
+  const splitAt = useCallback(() => {
+    const t = head()
+    const list = clipsRef.current
+    const margin = 1 / (fps || 30)
+    const target = splitTarget(list, t, activeRef.current, margin)
+    if (target) {
+      const { clips: next, right } = splitClip(list, target.id, t)
+      setClips(next)
+      setActiveId(right.id)
+      pulse(`SPLIT ${formatTick(t, 0.01)} · clip ${no(list.indexOf(target))}`, 'out')
+      return
+    }
+    if (!list.some(isReady) && duration > 0 && t > margin && t < duration - margin) {
+      const left = newClip({ start: 0, end: t })
+      const right = newClip({ start: t, end: duration })
+      setClips(prev => [...prev, left, right])
+      setActiveId(right.id)
+      pulse(`SPLIT ${formatTick(t, 0.01)} · 2 clips`, 'out')
+      return
+    }
+    say('Put the playhead inside a finished clip to split it')
+  }, [head, clipsRef, fps, duration, setClips, pulse, say])
+
+  // G: join the selected clip with the next one in time. The first keeps its
+  // name; the gap between them, if any, is swallowed.
+  const mergeNext = useCallback(
+    id => {
+      const list = clipsRef.current
+      const clip = list.find(c => c.id === id)
+      if (!clip || !isReady(clip)) return say('Select a finished clip to merge it with the next one')
+      const next = nextInTime(list, clip)
+      if (!next) return say('There is no later clip to merge with')
+      setClips(prev => prev.filter(c => c.id !== next.id).map(c => (c.id === id ? { ...c, end: Math.max(c.end, next.end) } : c)))
+      setActiveId(id)
+      say(`Merged clip ${no(list.indexOf(clip))} with clip ${no(list.indexOf(next))}`, { label: 'Undo', run: undo })
+    },
+    [clipsRef, setClips, say, undo]
+  )
+
+  // PageUp / PageDown: step the playhead from cut point to cut point.
+  const jumpBoundary = useCallback(
+    dir => {
+      const t = head()
+      const edges = boundaries(clipsRef.current)
+      const target = dir > 0 ? edges.find(e => e > t + 0.01) : [...edges].reverse().find(e => e < t - 0.01)
+      if (target == null) return seek(dir > 0 ? duration : 0)
+      seek(target)
+    },
+    [head, clipsRef, seek, duration]
+  )
+
+  // Alt+↑ / Alt+↓ (and the deck): walk the clip list in timeline order.
+  const stepClip = useCallback(
+    dir => {
+      const ordered = [...clipsRef.current].filter(c => c.start != null).sort(byStart)
+      if (!ordered.length) return
+      const cur = ordered.findIndex(c => c.id === activeRef.current)
+      let i
+      if (cur < 0) {
+        const t = head()
+        i = dir > 0 ? ordered.findIndex(c => c.start > t + 0.01) : ordered.findLastIndex(c => c.start < t - 0.01)
+        if (i < 0) i = dir > 0 ? ordered.length - 1 : 0
+      } else i = Math.min(ordered.length - 1, Math.max(0, cur + dir))
+      setActiveId(ordered[i].id)
+      seek(ordered[i].start)
+    },
+    [clipsRef, head, seek]
+  )
+
+  const autoSegment = useCallback(
+    ({ every, parts, replace }) => {
+      const made = evenClips(duration, { every, parts })
+      if (!made.length) return say('Load a video with a known length first')
+      setClips(prev => (replace ? made : [...prev, ...made]))
+      setActiveId(null)
+      say(`Created ${made.length} clip${made.length === 1 ? '' : 's'}`, { label: 'Undo', run: undo })
+    },
+    [duration, setClips, say, undo]
+  )
+
   // Selecting from the list. A press on the card itself also brings the clip
   // on screen, unless the playhead is already inside it.
   const focusClip = useCallback(
@@ -454,19 +613,36 @@ export default function App() {
     })
   }, [clipsRef])
 
+  // Takes a .txt file or pasted text: "start end [name]" pairs, or a chapter
+  // list copied from a video description.
   const importCuts = useCallback(
-    async f => {
-      const parsed = fromCutList(await f.text())
-      if (!parsed.length) return say(`No "start end" lines found in ${f.name}`)
+    async source => {
+      const isFile = typeof source !== 'string'
+      const text = isFile ? await source.text() : source
+      const { clips: parsed, changed } = fitToDuration(fromCutList(text, duration), duration)
+      if (!parsed.length) {
+        say(isFile ? `No times found in ${source.name}` : 'No times found — use "start end" or "0:00 Title" lines')
+        return false
+      }
       setClips(prev => [...prev, ...parsed])
-      say(`Imported ${parsed.length} clip${parsed.length === 1 ? '' : 's'}`, { label: 'Undo', run: undo })
+      const note = changed ? ` (${changed} trimmed to the video's length)` : ''
+      say(`Imported ${parsed.length} clip${parsed.length === 1 ? '' : 's'}${note}`, { label: 'Undo', run: undo })
+      return true
     },
-    [setClips, say, undo]
+    [duration, setClips, say, undo]
   )
 
   const exportCuts = useCallback(() => {
     downloadBlob(new Blob([toCutList(clipsRef.current)], { type: 'text/plain' }), `${baseName || 'clips'}_cuts.txt`)
   }, [clipsRef, baseName])
+
+  const copyChapters = useCallback(() => {
+    const text = toChapters(clipsRef.current)
+    const count = text.trim().split('\n').length
+    const done = () => say(`Copied ${count} chapter line${count === 1 ? '' : 's'} — paste them into a video description`)
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => say('The clipboard is blocked here'))
+    else say('The clipboard is not available in this browser')
+  }, [clipsRef, say])
 
   const exportScript = useCallback(() => {
     if (!file) return
@@ -499,41 +675,75 @@ export default function App() {
     const entries = readyEntries
     cancelRef.current = false
     setResults([])
-    setJob({ running: true, overall: 0, stage: 'Starting the encoder', error: '', log: [] })
+    setJob({ ...EMPTY_JOB, running: true, stage: 'Starting the encoder', startedAt: 0, clipNo: 0, clipTotal: entries.length })
 
     const pushLog = message => setJob(j => (j.running ? { ...j, log: [...j.log, message].slice(-400) } : j))
+    const onStage = stage => setJob(j => ({ ...j, stage }))
     let source = null
     let ffmpeg = null
     const collected = []
+    const failed = []
 
     try {
       setEngine(e => (e === 'ready' ? e : 'loading'))
-      ffmpeg = await loadEngine({ onStage: stage => setJob(j => ({ ...j, stage })), onLog: pushLog })
+      ffmpeg = await loadEngine({ onStage, onLog: pushLog })
       setEngine('ready')
 
       setJob(j => ({ ...j, stage: 'Opening the video' }))
       source = await prepareSource(ffmpeg, file, `source.${sourceExt}`)
 
+      // Progress is weighted by clip length, so a 5 s clip and a 5 min clip
+      // do not move the bar by the same amount. The clock starts once the
+      // encoder is up, so the ETA does not count the download.
+      const lengths = entries.map(e => e.clip.end - e.clip.start)
+      const totalSecs = lengths.reduce((s, x) => s + x, 0) || 1
+      let doneSecs = 0
       const total = entries.length
+      setJob(j => ({ ...j, startedAt: performance.now() }))
+
       for (let i = 0; i < total; i++) {
         if (cancelRef.current) break
         const { clip, name, index } = entries[i]
-        setJob(j => ({ ...j, stage: `Cutting ${name} (${i + 1} of ${total})`, overall: i / total }))
+        setJob(j => ({ ...j, stage: `Cutting ${name}`, clipNo: i + 1, overall: doneSecs / totalSecs }))
 
-        const bytes = await sliceOne(ffmpeg, {
-          inputPath: source.path,
-          outputName: name,
-          start: clip.start,
-          end: clip.end,
-          mode,
-          onProgress: p => setJob(j => (j.running ? { ...j, overall: (i + p) / total } : j))
-        })
-
-        collected.push({ name, bytes, index: no(index), duration: clip.end - clip.start })
-        setResults([...collected])
+        try {
+          const bytes = await sliceOne(ffmpeg, {
+            inputPath: source.path,
+            outputName: name,
+            start: clip.start,
+            end: clip.end,
+            mode,
+            onProgress: p =>
+              setJob(j => (j.running ? { ...j, overall: Math.min(1, (doneSecs + p * lengths[i]) / totalSecs) } : j))
+          })
+          collected.push({ name, bytes, index: no(index), duration: lengths[i] })
+          setResults([...collected])
+        } catch (err) {
+          if (cancelRef.current) throw err
+          // One bad clip should not cost the rest of the batch. If the engine
+          // itself died (out of memory), start a fresh one and carry on.
+          failed.push({ name, message: String(err?.message || err) })
+          pushLog(`!! ${name} failed: ${err?.message || err}`)
+          if (/memory|allocat|RangeError|Aborted|terminated/i.test(String(err?.message || err))) {
+            abortEngine()
+            onStage('Restarting the encoder')
+            ffmpeg = await loadEngine({ onStage, onLog: pushLog })
+            source = await prepareSource(ffmpeg, file, `source.${sourceExt}`)
+          }
+        }
+        doneSecs += lengths[i]
       }
 
-      setJob(j => ({ ...j, running: false, overall: 1, stage: cancelRef.current ? 'Stopped' : 'Done' }))
+      const stopped = cancelRef.current
+      setJob(j => ({
+        ...j,
+        running: false,
+        overall: 1,
+        stage: stopped ? 'Stopped' : 'Done',
+        error: failed.length
+          ? `${failed.length} of ${total} clip${total === 1 ? '' : 's'} failed: ${failed.map(f => f.name).join(', ')}. ${hintFor(failed[0].message, file)}`
+          : ''
+      }))
       if (collected.length) setShowSheet(true)
     } catch (err) {
       if (cancelRef.current) {
@@ -553,10 +763,16 @@ export default function App() {
     setEngine('idle')
   }, [])
 
+  // Memoised: a fresh array every render would defeat RunPanel's memo and
+  // re-render it on every playback frame.
   const firstReady = readyEntries[0]
-  const sampleArgs = firstReady
-    ? buildArgs({ input: 'input_source', output: firstReady.name, start: firstReady.clip.start, end: firstReady.clip.end, mode })
-    : null
+  const sampleArgs = useMemo(
+    () =>
+      firstReady
+        ? buildArgs({ input: 'input_source', output: firstReady.name, start: firstReady.clip.start, end: firstReady.clip.end, mode })
+        : null,
+    [firstReady, mode]
+  )
 
   // Progress in the tab title, so a long run can sit in a background tab.
   useEffect(() => {
@@ -595,6 +811,11 @@ export default function App() {
     preview,
     deleteClip,
     setFromHead,
+    splitAt,
+    mergeNext,
+    jumpBoundary,
+    stepClip,
+    toggleLoop,
     duration,
     fps,
     activeId,
@@ -610,6 +831,16 @@ export default function App() {
       const a = keyActions.current
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key
       const active = a.clips.find(c => c.id === a.activeId)
+
+      // A focused button owns Space and Enter (that is how keyboard users
+      // press it), and Delete on a focused button must not remove a clip.
+      if (e.target?.closest?.('button, a[href], summary') && [' ', 'Enter', 'Delete', 'Backspace'].includes(key)) return
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && (key === 'ArrowUp' || key === 'ArrowDown')) {
+        e.preventDefault()
+        a.stepClip(key === 'ArrowUp' ? -1 : 1)
+        return
+      }
 
       if (e.ctrlKey || e.metaKey) {
         if (key === 'z' && !e.shiftKey) a.undo()
@@ -629,7 +860,11 @@ export default function App() {
         i: () => (e.shiftKey ? active && a.setFromHead(active.id, 'start') : a.markIn()),
         o: () => (e.shiftKey ? active && a.setFromHead(active.id, 'end') : a.markOut()),
         n: () => a.addClip(),
-        p: () => active && a.preview(active),
+        s: () => a.splitAt(),
+        g: () => (active ? a.mergeNext(active.id) : a.mergeNext(null)),
+        p: () => (e.shiftKey ? a.toggleLoop(active) : active && a.preview(active)),
+        PageUp: () => a.jumpBoundary(-1),
+        PageDown: () => a.jumpBoundary(1),
         '[': () => active?.start != null && a.seek(active.start),
         ']': () => active?.end != null && a.seek(active.end),
         ',': () => a.nudge(-1 / a.fps),
@@ -660,12 +895,31 @@ export default function App() {
 
   /* ---------- render ---------- */
 
+  const toggleLoopActive = useCallback(() => toggleLoop(clipsRef.current.find(c => c.id === activeRef.current)), [toggleLoop, clipsRef])
   const closeSheet = useCallback(() => setShowSheet(false), [])
   const dismissToast = useCallback(() => setToast(null), [])
   const closeKeys = useCallback(() => setShowKeys(false), [])
   const openKeys = useCallback(() => setShowKeys(true), [])
   const clearResults = useCallback(() => setResults([]), [])
-  const onLoadedMetadata = useCallback(e => setDuration(e.currentTarget.duration || 0), [])
+  // Some files (MediaRecorder WebM, odd muxes) report Infinity until the
+  // browser has seen the end. Seeking far ahead makes it work the length out;
+  // durationchange then delivers the real value and we park at the start.
+  const onLoadedMetadata = useCallback(e => {
+    const v = e.currentTarget
+    const d = v.duration
+    if (Number.isFinite(d) && d > 0) {
+      setDuration(d)
+      if (v.currentTime > d) v.currentTime = 0
+      return
+    }
+    if (d === Infinity && e.type === 'loadedmetadata') v.currentTime = 1e9
+  }, [])
+
+  const onMediaError = useCallback(() => {
+    setMediaError(
+      'This browser cannot play this file’s codec, so there is no picture or timeline. You can still type in and out times in the clip list, or export the .sh script — ffmpeg can cut it even when the browser cannot show it.'
+    )
+  }, [])
 
   return (
     <div className="app">
@@ -735,6 +989,11 @@ export default function App() {
                   onVolume={changeVolume}
                   onToggleMute={toggleMute}
                   onShowKeys={openKeys}
+                  onSplit={splitAt}
+                  looping={looping}
+                  onToggleLoop={toggleLoopActive}
+                  mediaError={mediaError}
+                  onMediaError={onMediaError}
                 />
 
                 <Results results={results} baseName={baseName} ext={ext} onClear={clearResults} />
@@ -762,6 +1021,11 @@ export default function App() {
                   onSetFromHead={setFromHead}
                   onImport={importCuts}
                   onExport={exportCuts}
+                  onCopyChapters={copyChapters}
+                  onMerge={mergeNext}
+                  onAutoSegment={autoSegment}
+                  duration={duration}
+                  videoUrl={mediaError ? '' : videoUrl}
                 />
 
                 <RunPanel
@@ -802,6 +1066,11 @@ export default function App() {
       {toast && <Toast toast={toast} onDone={dismissToast} />}
     </div>
   )
+}
+
+function hintFor(message, file) {
+  if (/memory|allocat|RangeError|Aborted/i.test(message)) return friendlyError(message, file)
+  return 'Open "ffmpeg output" for the reason — a container that cannot hold the source codecs is the usual cause; try .mkv or Precise mode.'
 }
 
 function friendlyError(err, file) {

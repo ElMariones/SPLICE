@@ -244,23 +244,65 @@ const ElectricBorder = ({
       ctx.closePath();
       ctx.stroke();
 
+      animationRef.current = 0;
+      schedule();
+    };
+
+    // Splice addition: the border only animates while it can be seen. Off
+    // screen, in a background tab, or with reduced motion requested, it draws
+    // one still frame and stops spending CPU on noise.
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let onScreen = true;
+    const shouldAnimate = () => onScreen && !document.hidden && !motionQuery.matches;
+    function schedule() {
+      if (animationRef.current || !shouldAnimate()) return;
       animationRef.current = requestAnimationFrame(drawElectricBorder);
+    }
+    const drawStill = () => {
+      if (animationRef.current) return;
+      const now = performance.now();
+      lastFrameTimeRef.current = now;
+      drawElectricBorder(now);
+    };
+    const wake = () => {
+      if (animationRef.current) return;
+      if (shouldAnimate()) {
+        lastFrameTimeRef.current = performance.now();
+        schedule();
+      }
     };
 
     const resizeObserver = new ResizeObserver(() => {
       const newSize = updateSize();
       width = newSize.width;
       height = newSize.height;
+      if (!shouldAnimate()) drawStill();
     });
     resizeObserver.observe(container);
 
-    animationRef.current = requestAnimationFrame(drawElectricBorder);
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(([entry]) => {
+            onScreen = entry.isIntersecting;
+            wake();
+          })
+        : null;
+    io?.observe(container);
+    document.addEventListener('visibilitychange', wake);
+    motionQuery.addEventListener?.('change', wake);
+
+    lastFrameTimeRef.current = performance.now();
+    drawStill();
 
     return () => {
       if (animationRef.current) {
         cancelAnimationFrame(animationRef.current);
+        animationRef.current = 0;
       }
       resizeObserver.disconnect();
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', wake);
+      motionQuery.removeEventListener?.('change', wake);
     };
   }, [color, speed, chaos, borderRadius, octavedNoise, getRoundedRectPoint]);
 

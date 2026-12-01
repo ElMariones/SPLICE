@@ -26,8 +26,13 @@ const GROUPS = [
       [['Shift', 'I'], 'Trim the selected clip’s in point to the playhead'],
       [['Shift', 'O'], 'Trim the selected clip’s out point to the playhead'],
       [['N'], 'New clip at the playhead'],
+      [['S'], 'Split the clip under the playhead (on an empty list: split the video)'],
+      [['G'], 'Merge the selected clip with the next one'],
       [['P'], 'Preview the selected clip'],
+      [['Shift', 'P'], 'Loop the selected clip on / off'],
       [['[', ']'], 'Jump to the selected clip’s in / out'],
+      [['PgUp', 'PgDn'], 'Jump to the previous / next cut point'],
+      [['Alt', '↑/↓'], 'Select the previous / next clip'],
       [['Esc'], 'Deselect'],
       [['Del'], 'Remove the selected clip']
     ]

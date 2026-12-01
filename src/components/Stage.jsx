@@ -40,7 +40,12 @@ const Stage = forwardRef(function Stage(
     onScrubEmpty,
     onAdjust,
     onAdjustEnd,
-    onShowKeys
+    onShowKeys,
+    onSplit,
+    looping,
+    onToggleLoop,
+    mediaError,
+    onMediaError
   },
   videoRef
 ) {
@@ -57,6 +62,9 @@ const Stage = forwardRef(function Stage(
             src={videoUrl}
             className="stage__video"
             onLoadedMetadata={onLoadedMetadata}
+            onDurationChange={onLoadedMetadata}
+            onError={onMediaError}
+            aria-label="Video preview"
             onTimeUpdate={onTimeUpdate}
             onSeeked={onTimeUpdate}
             onPlay={() => onPlayState(true)}
@@ -69,6 +77,17 @@ const Stage = forwardRef(function Stage(
             <div key={flash.key} className={`flash flash--${flash.tone}`} aria-hidden="true">
               {flash.text}
             </div>
+          )}
+          {mediaError && (
+            <div className="stage__error" role="alert">
+              <Icon name="close" size={18} />
+              <p>{mediaError}</p>
+            </div>
+          )}
+          {looping && (
+            <span className="stage__loop" aria-hidden="true">
+              <Icon name="loop" size={12} /> Looping clip {clipNo(activeIndex)}
+            </span>
           )}
           {!playing && duration > 0 && (
             <button type="button" className="stage__bigplay" onClick={onTogglePlay} aria-label="Play" tabIndex={-1}>
@@ -152,6 +171,27 @@ const Stage = forwardRef(function Stage(
         <button type="button" className="mark mark--out" onClick={onMarkOut} title={draft ? `Close clip ${clipNo(draftIndex)} here (O)` : 'End a clip here (O)'}>
           <span className="mark__key">O</span>
           {draft ? `Close clip ${clipNo(draftIndex)}` : 'Mark out'}
+        </button>
+
+        <button
+          type="button"
+          className="mark mark--split"
+          onClick={onSplit}
+          title="Split the clip under the playhead in two (S)"
+        >
+          <span className="mark__key">S</span>
+          Split
+        </button>
+        <button
+          type="button"
+          className={`mark mark--loop ${looping ? 'is-on' : ''}`}
+          onClick={onToggleLoop}
+          disabled={!looping && !(activeIndex >= 0 && clips[activeIndex]?.end > clips[activeIndex]?.start)}
+          aria-pressed={looping}
+          title="Loop the selected clip while you trim it (Shift+P)"
+        >
+          <Icon name="loop" size={13} />
+          {looping ? 'Stop loop' : 'Loop'}
         </button>
 
         <p className="marks__status" aria-live="polite">

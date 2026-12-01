@@ -30,7 +30,12 @@ function loadScript(src) {
     const el = document.createElement('script')
     el.src = src
     el.onload = () => resolve()
-    el.onerror = () => reject(new Error(`Could not reach ${src}`))
+    el.onerror = () => {
+      // A dead tag left behind would make the next attempt think the script
+      // is already loaded, and fail later with a vaguer error.
+      el.remove()
+      reject(new Error(`Could not reach ${src}`))
+    }
     document.head.appendChild(el)
   })
 }

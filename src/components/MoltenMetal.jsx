@@ -188,7 +188,11 @@ const MoltenMetal = ({
       renderer.render({ scene: mesh });
     };
 
-    const ro = new ResizeObserver(setSize);
+    // Resizing clears a WebGL canvas; with the loop stopped, repaint the still.
+    const ro = new ResizeObserver(() => {
+      setSize();
+      if (raf === 0 && window.matchMedia('(prefers-reduced-motion: reduce)').matches) requestAnimationFrame(t => raf === 0 && loop(t));
+    });
     ro.observe(container);
     setSize();
 
@@ -211,15 +215,19 @@ const MoltenMetal = ({
     let isVisible = true;
     let isPageVisible = !document.hidden;
     const t0 = performance.now();
+    // Splice addition: with reduced motion requested, paint one still frame
+    // of the field and never start the loop.
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const still = () => motionQuery.matches;
 
     const loop = t => {
-      program.uniforms.iTime.value = (t - t0) * 0.001;
+      program.uniforms.iTime.value = still() ? 6 : (t - t0) * 0.001;
       currentMouse[0] += 0.05 * (targetMouse[0] - currentMouse[0]);
       currentMouse[1] += 0.05 * (targetMouse[1] - currentMouse[1]);
       program.uniforms.uMouse.value[0] = currentMouse[0];
       program.uniforms.uMouse.value[1] = currentMouse[1];
       renderer.render({ scene: mesh });
-      raf = requestAnimationFrame(loop);
+      raf = still() ? 0 : requestAnimationFrame(loop);
     };
 
     const tryStart = () => {
@@ -246,6 +254,8 @@ const MoltenMetal = ({
       isPageVisible ? tryStart() : tryStop();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    const onMotion = () => (still() ? tryStop() : tryStart());
+    motionQuery.addEventListener?.('change', onMotion);
 
     tryStart();
 
@@ -254,6 +264,7 @@ const MoltenMetal = ({
       ro.disconnect();
       io.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      motionQuery.removeEventListener?.('change', onMotion);
       canvas.removeEventListener('mousemove', handleMouseMove);
       canvas.removeEventListener('mouseleave', handleMouseLeave);
       ctxMap.delete(container);
